@@ -13,6 +13,7 @@ var cursorDevice;
 var remoteControls;
 var trackBank;
 var transport;
+var noteInput;
 var isCurrentlyPlaying = false;
 var params = [];
 var bankTracks = [];
@@ -312,6 +313,8 @@ function init() {
             sendOsc("/channel/master/color", cachedMasterColor);
         });
         transport = host.createTransport();
+        noteInput = host.getMidiInPort(0).createNoteInput("Maschine Mk3 Pads", "90????", "80????");
+        noteInput.setShouldConsumeEvents(false);
         debugLog("Created Bitwig API host cursors and track bank");
     } catch (e) {
         debugLog("Error creating host cursors: " + e);
@@ -502,8 +505,33 @@ function init() {
                         if (sendIdx >= 0 && sendIdx < 12) {
                             cursorTrack.sendBank().getItemAt(sendIdx).inc(args[0], 128);
                         }
+                    } 
+                }
+                // 6. Pad Note Input (16 Pads)
+                else if (addr === "/pad" && args.length >= 2) {
+                    var note = Number(args[0]);
+                    var vel = Number(args[1]);
+                    if (noteInput && note >= 0 && note <= 127) {
+                        if (vel > 0) {
+                            noteInput.sendRawMidiEvent(0x90, note, Math.min(127, vel));
+                        } else {
+                            noteInput.sendRawMidiEvent(0x80, note, 0);
+                        }
                     }
                 }
+/*                 else if (addr.startsWith("/pad") && args.length >= 2) {
+                    var padIdx = Number(args[0]);
+                    var vel = Number(args[1]);
+                    //host.showPopupNotification("Pad " + padIdx + " vel=" + vel);
+                    if (noteInput && padIdx >= 0 && padIdx < 16) {
+                        var note = 36 + padIdx; // C1 (36) to D#2 (51)
+                        if (vel > 0) {
+                            noteInput.sendRawMidiEvent(0x90, note, Math.min(127, vel));
+                        } else {
+                            noteInput.sendRawMidiEvent(0x80, note, 0);
+                        }
+                    }
+                } */
             } catch(e) {
                 debugLog("OSC Method Handler Error: " + e);
             }

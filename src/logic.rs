@@ -153,6 +153,10 @@ pub struct LogicState {
     pub sends_page: usize,
     pub sends_total: usize,
 
+    // 16 Pads
+    pub pad_active: [bool; 16],
+    pub pad_octave: i8,
+
     // Hardware Input Modifiers
     pub shift_pressed: bool,
     pub mute_held: bool,
@@ -262,6 +266,8 @@ impl Default for LogicState {
             shift_pressed: false,
             mute_held: false,
             solo_held: false,
+            pad_active: [false; 16],
+            pad_octave: 0,
             dirty: true,
 
             pending_enter: None,
@@ -1207,6 +1213,84 @@ impl AppLogic {
                         self.encdr.set_led_in_group(self.device_id, "button_leds", "restart", LedValue::Dim);
                     }
                 }
+            }
+            // 16 Pads
+            Event::Grid { name, index, pressure, .. } => {
+                let pad_idx = name
+                    .strip_prefix("pad_")
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .map(|n| n.saturating_sub(1))
+                    .unwrap_or(index as usize);
+
+                if pad_idx < 16 {
+                    if pressure > 0.0 && !self.state.pad_active[pad_idx] {
+                        self.state.pad_active[pad_idx] = true;
+
+                        // Shift + Pad 15 = Octave Down, Shift + Pad 16 = Octave Up
+                        if self.state.shift_pressed && (pad_idx == 14 || pad_idx == 15) {
+                            self.modifier_used_as_gesture = true;
+                            if pad_idx == 14 {
+                                // Pad 15 ("OCT-") -> lower by 12 semitones (min -3 -> C-2 = note 0)
+                                self.state.pad_octave = (self.state.pad_octave - 1).max(-3);
+                            } else {
+                                // Pad 16 ("OCT+") -> raise by 12 semitones (max +6 -> C7 = note 108)
+                                self.state.pad_octave = (self.state.pad_octave + 1).min(6);
+                            }
+                            self.encdr.set_led_in_group(self.device_id, "pad_leds", name, LedValue::Bright);
+                            return;
+                        }
+
+                        // Normal pad strike -> calculate MIDI note with octave offset
+                        let midi_note = (36 + (pad_idx as i32) + (self.state.pad_octave as i32) * 12)
+                            .clamp(0, 127);
+                        let velocity = ((pressure * 126.0).round() as i32 + 1).clamp(1, 127);
+                        self.send_osc(
+                            "/pad".to_string(),
+                            vec![OscType::Int(midi_note), OscType::Int(velocity)],
+                        );
+                        self.encdr.set_led_in_group(self.device_id, "pad_leds", name, LedValue::Bright);
+                    } else if pressure <= 0.0 && self.state.pad_active[pad_idx] {
+                        self.state.pad_active[pad_idx] = false;
+
+                        // Send Note Off for the note (safe even if Shift was released first)
+                        let midi_note = (36 + (pad_idx as i32) + (self.state.pad_octave as i32) * 12)
+                            .clamp(0, 127);
+                        self.send_osc(
+                            "/pad".to_string(),
+                            vec![OscType::Int(midi_note), OscType::Int(0)],
+                        );
+                        self.encdr.set_led_in_group(self.device_id, "pad_leds", name, LedValue::Dim);
+                    }
+                }
+
+                // Parse "pad_1".."pad_16" into 0..15 (fallback to `index` if needed)
+/*                 println!("GRID EVENT: name={name} index={index} pressure={pressure}");
+                let pad_idx = name
+                    .strip_prefix("pad_")
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .map(|n| n.saturating_sub(1))
+                    .unwrap_or(index as usize);
+
+                if pad_idx < 16 {
+                    if pressure > 0.0 && !self.state.pad_active[pad_idx] {
+                        // Pad struck -> Note On
+                        self.state.pad_active[pad_idx] = true;
+                        let velocity = ((pressure * 126.0).round() as i32 + 1).clamp(1, 127);
+                        self.send_osc(
+                            "/pad".to_string(),
+                            vec![OscType::Int(pad_idx as i32), OscType::Int(velocity)],
+                        );
+                        self.encdr.set_led_in_group(self.device_id, "pad_leds", name, LedValue::Bright);
+                    } else if pressure <= 0.0 && self.state.pad_active[pad_idx] {
+                        // Pad released -> Note Off
+                        self.state.pad_active[pad_idx] = false;
+                        self.send_osc(
+                            "/pad".to_string(),
+                            vec![OscType::Int(pad_idx as i32), OscType::Int(0)],
+                        );
+                        self.encdr.set_led_in_group(self.device_id, "pad_leds", name, LedValue::Dim);
+                    }
+                } */
             }
             _ => {}
         }
